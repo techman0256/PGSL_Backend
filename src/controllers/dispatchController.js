@@ -2,6 +2,24 @@ const mongoose = require("mongoose");
 const Dispatch = require("../models/Dispatch");
 const FinishedProduct = require("../models/FinishedProduct");
 const { generateSequenceId } = require("../utils/idGenerator");
+const {
+  getPlantDateKey,
+  getPlantTime,
+  parsePlantDateTime,
+} = require("../utils/plantDateTime");
+
+const parseDispatchDate = (dispatchDate, dispatchTime, fallbackDate = new Date()) => {
+  if (dispatchDate) {
+    const dateTime = /^\d{4}-\d{2}-\d{2}$/.test(dispatchDate) && dispatchTime
+      ? `${dispatchDate}T${dispatchTime}`
+      : dispatchDate;
+    return parsePlantDateTime(dateTime);
+  }
+
+  return dispatchTime
+    ? parsePlantDateTime(`${getPlantDateKey(fallbackDate)}T${dispatchTime}`)
+    : null;
+};
 
 // GET /api/dispatches/available-products
 // Returns products available in finished goods inventory with current available stock
@@ -65,11 +83,11 @@ const createDispatch = async (req, res) => {
       return res.status(400).json({ message: "Quantity must be greater than zero" });
     }
 
-    if (!customer?.trim() || !channel || !dispatchTime) {
+    if (!customer?.trim() || !channel || (!dispatchDate && !dispatchTime)) {
       await session.abortTransaction();
       session.endSession();
       return res.status(400).json({
-        message: "Customer, channel and dispatch time are required",
+        message: "Customer, channel and dispatch date and time are required",
       });
     }
 
@@ -80,6 +98,13 @@ const createDispatch = async (req, res) => {
       return res.status(400).json({
         message: "Channel must be Retail, Wholesale, or Distributor",
       });
+    }
+
+    const parsedDate = parseDispatchDate(dispatchDate, dispatchTime);
+    if (!parsedDate) {
+      await session.abortTransaction();
+      session.endSession();
+      return res.status(400).json({ message: "Invalid dispatch date or time" });
     }
 
     // 1. Locate the central product/unit inventory balance.
@@ -119,7 +144,6 @@ const createDispatch = async (req, res) => {
     }
 
     // 3. Generate Dispatch ID: DS-YYYYMMDD-XXX
-    const parsedDate = dispatchDate ? new Date(dispatchDate) : new Date();
     const dispatchId = await generateSequenceId("DS", parsedDate);
 
     // 4. Create Dispatch record
@@ -133,7 +157,7 @@ const createDispatch = async (req, res) => {
       customer: customer.trim(),
       channel,
       dispatchDate: parsedDate,
-      dispatchTime: dispatchTime.trim(),
+      dispatchTime: getPlantTime(parsedDate),
     });
 
     await dispatchRecord.save({ session });
@@ -204,8 +228,18 @@ const updateDispatch = async (req, res) => {
 
     if (customer) dispatch.customer = customer.trim();
     if (channel) dispatch.channel = channel;
-    if (dispatchDate) dispatch.dispatchDate = new Date(dispatchDate);
-    if (dispatchTime) dispatch.dispatchTime = dispatchTime.trim();
+    if (dispatchDate || dispatchTime) {
+      const parsedDate = parseDispatchDate(
+        dispatchDate,
+        dispatchTime,
+        dispatch.dispatchDate
+      );
+      if (!parsedDate) {
+        return res.status(400).json({ message: "Invalid dispatch date or time" });
+      }
+      dispatch.dispatchDate = parsedDate;
+      dispatch.dispatchTime = getPlantTime(parsedDate);
+    }
 
     await dispatch.save();
 

@@ -1,4 +1,5 @@
 const BatchCounter = require("../models/BatchCounter");
+const { getPlantDateKey } = require("./plantDateTime");
 
 /**
  * Generates an auto-incrementing sequential ERP ID formatted as:
@@ -13,11 +14,7 @@ const generateSequenceId = async (prefix, date = new Date()) => {
   const d = date instanceof Date && !Number.isNaN(date.getTime()) ? date : new Date(date);
   const validDate = Number.isNaN(d.getTime()) ? new Date() : d;
 
-  const datePart = [
-    validDate.getFullYear(),
-    String(validDate.getMonth() + 1).padStart(2, "0"),
-    String(validDate.getDate()).padStart(2, "0"),
-  ].join("");
+  const datePart = getPlantDateKey(validDate).replace(/-/g, "");
 
   // To preserve backwards compatibility with existing MR counter records (which used datePart directly):
   const counterId = prefix === "MR" ? datePart : `${prefix}-${datePart}`;

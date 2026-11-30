@@ -4,6 +4,7 @@ const MilkQualityTest = require("../models/MilkQualityTest");
 const MilkStorageRecord = require("../models/MilkStorageRecord");
 const Processing = require("../models/Processing");
 const { generateSequenceId } = require("../utils/idGenerator");
+const { parsePlantDateTime } = require("../utils/plantDateTime");
 
 const serializeBatch = (batch) => {
   const serialized = batch.toObject ? batch.toObject() : { ...batch };
@@ -24,11 +25,11 @@ const serializeBatch = (batch) => {
 // POST /api/milk-batches
 const createMilkBatch = async (req, res) => {
   try {
-    const { milkType, quantity, date, time, shift } = req.body;
+    const { milkType, quantity, date, time, shift, receivedAt: receivedAtValue } = req.body;
 
-    if (!milkType || quantity == null || !date || !time || !shift) {
+    if (!milkType || quantity == null || !shift || (!receivedAtValue && (!date || !time))) {
       return res.status(400).json({
-        message: "Milk type, quantity, date, time and shift are required",
+        message: "Milk type, quantity, date and time, and shift are required",
       });
     }
 
@@ -51,10 +52,10 @@ const createMilkBatch = async (req, res) => {
       return res.status(400).json({ message: "Invalid shift" });
     }
 
-    // Interpret date and time in the server's local timezone.
-    const receivedAt = new Date(`${date}T${time}:00`);
-
-    if (Number.isNaN(receivedAt.getTime())) {
+    const receivedAt = parsePlantDateTime(
+      receivedAtValue || (date && time ? `${date}T${time}` : null)
+    );
+    if (!receivedAt) {
       return res.status(400).json({ message: "Invalid date or time" });
     }
 
@@ -161,7 +162,7 @@ const deleteMilkBatch = async (req, res) => {
 // PUT /api/milk-batches/:id
 const updateMilkBatch = async (req, res) => {
   try {
-    const { milkType, quantity, date, time, shift } = req.body;
+    const { milkType, quantity, date, time, shift, receivedAt: receivedAtValue } = req.body;
 
     const batch = await MilkBatch.findById(req.params.id);
     if (!batch) {
@@ -189,11 +190,14 @@ const updateMilkBatch = async (req, res) => {
       batch.milkLeft = mongoose.Types.Decimal128.fromString(String(amount - usedMilk));
     }
     if (shift) batch.shift = shift.toUpperCase();
-    if (date && time) {
-      const receivedAt = new Date(`${date}T${time}:00`);
-      if (!Number.isNaN(receivedAt.getTime())) {
-        batch.receivedAt = receivedAt;
+    if (receivedAtValue || date || time) {
+      const receivedAt = parsePlantDateTime(
+        receivedAtValue || (date && time ? `${date}T${time}` : null)
+      );
+      if (!receivedAt) {
+        return res.status(400).json({ message: "Invalid date or time" });
       }
+      batch.receivedAt = receivedAt;
     }
 
     await batch.save();
